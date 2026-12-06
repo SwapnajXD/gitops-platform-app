@@ -1,4 +1,4 @@
-FROM node:22.X.Y-alpine AS build
+FROM node:22.23.5-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 # Remove package managers and their bundled dependencies from runtime.
@@ -6,7 +6,7 @@ RUN npm ci --omit=dev && npm cache clean --force && \
     rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
-FROM node:22.X.Y-alpine AS runtime
+FROM node:22.23.5-alpine AS runtime
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
