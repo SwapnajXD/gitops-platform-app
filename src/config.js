@@ -8,7 +8,7 @@ const positiveInteger = (name, value, { minimum = 0 } = {}) => {
 
 export function loadConfig(env = process.env) {
   return {
-    port: positiveInteger('PORT', env.PORT ?? '3000', { minimum: 1 }),
+    port: positiveInteger('PORT', env.PORT ?? '3000'),
     host: env.HOST ?? '0.0.0.0',
     appVersion: env.APP_VERSION ?? 'dev',
     gitSha: env.GIT_SHA ?? 'unknown',

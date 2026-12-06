@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildApp } from '../src/server.js';
+import { buildApp, startShutdown } from '../src/server.js';
 import { loadConfig } from '../src/config.js';
 
-const base = { ...loadConfig({}), shutdownGraceMs: 0 };
+const base = { ...loadConfig({ LOG_LEVEL: process.env.LOG_LEVEL ?? 'silent' }), shutdownGraceMs: 0 };
 let apps = [];
 function appFor(overrides = {}) {
   const app = buildApp({ ...base, ...overrides });
@@ -60,6 +60,15 @@ describe('HTTP endpoints', () => {
     expect(metrics).not.toContain('route="/readyz"');
   });
 
+  it('uses a constant label for unmatched routes', async () => {
+    const app = appFor();
+    const privatePath = '/random-path-do-not-label';
+    await app.inject(privatePath);
+    const metrics = (await app.inject('/metrics')).body;
+    expect(metrics).toContain('route="unmatched"');
+    expect(metrics).not.toContain(privatePath);
+  });
+
   it('keeps readiness false until startup delay expires', async () => {
     vi.useFakeTimers();
     const app = appFor({ startupDelayMs: 100 });
@@ -78,5 +87,19 @@ describe('configuration', () => {
   it('rejects invalid numeric settings with a clear error', () => {
     expect(() => loadConfig({ PORT: 'abc' })).toThrow('PORT must be an integer');
     expect(() => loadConfig({ STARTUP_DELAY_MS: '-1' })).toThrow('STARTUP_DELAY_MS must be an integer');
+  });
+});
+
+describe('process lifecycle', () => {
+  it('marks the app not ready, closes it after the grace period, and exits once', async () => {
+    const app = appFor();
+    const exit = vi.fn();
+    const shutdown = startShutdown(app, 0, { exit });
+
+    await shutdown('SIGTERM');
+    expect(app.readiness.isReady()).toBe(false);
+    expect(exit).toHaveBeenCalledOnce();
+    await shutdown('SIGINT');
+    expect(exit).toHaveBeenCalledOnce();
   });
 });

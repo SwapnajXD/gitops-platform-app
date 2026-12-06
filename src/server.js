@@ -21,8 +21,8 @@ export function buildApp(config) {
 
   app.addHook('onRequest', async (request) => { request.metricsStart = process.hrtime.bigint(); });
   app.addHook('onResponse', async (request, reply) => {
-    const route = request.routeOptions?.url;
-    if (!route || excluded.has(route)) return;
+    const route = request.routeOptions?.url ?? 'unmatched';
+    if (excluded.has(route)) return;
     const labels = { method: request.method, route, status: String(reply.statusCode) };
     requests.inc(labels);
     duration.observe(labels, Number(process.hrtime.bigint() - request.metricsStart) / 1e9);
@@ -31,13 +31,13 @@ export function buildApp(config) {
   app.get('/', async (_request, reply) => reply.type('text/html; charset=utf-8').send(
     `<!doctype html><html><head><title>GitOps Deploy Platform</title></head><body><h1>GitOps Deploy Platform</h1><p>Version: ${escapeHtml(config.appVersion)}</p><p>Git SHA: ${escapeHtml(config.gitSha)}</p><p>${escapeHtml(config.greeting)}</p></body></html>`,
   ));
-  app.get('/healthz', async () => ({ status: 'ok' }));
-  app.get('/readyz', async (_request, reply) => {
+  app.get('/healthz', { logLevel: 'warn' }, async () => ({ status: 'ok' }));
+  app.get('/readyz', { logLevel: 'warn' }, async (_request, reply) => {
     if (!readiness.isReady()) return reply.code(503).send({ status: 'not-ready' });
     return { status: 'ready' };
   });
   app.get('/version', async () => ({ version: config.appVersion, gitSha: config.gitSha, buildTime: config.buildTime, environment: config.environment, hostname: os.hostname() }));
-  app.get('/metrics', async (_request, reply) => reply.type(registry.contentType).send(await registry.metrics()));
+  app.get('/metrics', { logLevel: 'warn' }, async (_request, reply) => reply.type(registry.contentType).send(await registry.metrics()));
 
   if (config.enableAdmin) {
     app.post('/admin/break-ready', async () => { readiness.break(); return { status: 'not-ready' }; });
@@ -46,6 +46,20 @@ export function buildApp(config) {
 
   app.decorate('readiness', readiness);
   return app;
+}
+
+export function startShutdown(app, graceMs, processApi = process) {
+  let shuttingDown = false;
+  return async (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    app.log.info({ signal }, 'Graceful shutdown started');
+    app.readiness.break();
+    await new Promise((resolve) => setTimeout(resolve, graceMs));
+    await app.close();
+    app.log.info({ signal }, 'Graceful shutdown complete');
+    processApi.exit(0);
+  };
 }
 
 function escapeHtml(value) {

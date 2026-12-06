@@ -5,6 +5,7 @@ A small Fastify sample application for demonstrating Kubernetes GitOps deploymen
 ## Run locally
 
 Use Node.js 22 and run `npm ci`, then `npm start`. The app listens on port 3000 by default.
+Node 22 is expected (see `.nvmrc`).
 
 ## Environment variables
 
