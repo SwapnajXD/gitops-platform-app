@@ -68,7 +68,7 @@ jobs:
           cache-to: type=gha,mode=max
           provenance: false
       - name: Trivy vulnerability gate
-        uses: aquasecurity/trivy-action@0.33.1
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.IMAGE }}:sha-${{ steps.meta.outputs.SHORT_SHA }}
           scan-type: image
@@ -79,7 +79,7 @@ jobs:
           format: table
       - name: Write Trivy JSON report
         if: always()
-        uses: aquasecurity/trivy-action@0.33.1
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.IMAGE }}:sha-${{ steps.meta.outputs.SHORT_SHA }}
           scan-type: image
