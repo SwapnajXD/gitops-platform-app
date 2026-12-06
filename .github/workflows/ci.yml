@@ -1,0 +1,143 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run test:coverage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage/
+          retention-days: 7
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/swapnajxd/gitops-platform-app
+    outputs:
+      image_tag: sha-${{ steps.meta.outputs.SHORT_SHA }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compute image metadata
+        id: meta
+        run: |
+          echo "SHORT_SHA=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          VERSION=$(node -p "require('./package.json').version")
+          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "BUILD_TIME=$(date -u +%FT%TZ)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Build local image for scanning
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: ${{ env.IMAGE }}:sha-${{ steps.meta.outputs.SHORT_SHA }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.VERSION }}
+            GIT_SHA=${{ steps.meta.outputs.SHORT_SHA }}
+            BUILD_TIME=${{ steps.meta.outputs.BUILD_TIME }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: false
+      - name: Trivy vulnerability gate
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          image-ref: ${{ env.IMAGE }}:sha-${{ steps.meta.outputs.SHORT_SHA }}
+          scan-type: image
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          format: table
+      - name: Write Trivy JSON report
+        if: always()
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          image-ref: ${{ env.IMAGE }}:sha-${{ steps.meta.outputs.SHORT_SHA }}
+          scan-type: image
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '0'
+          format: json
+          output: trivy-report.json
+      - name: Upload Trivy report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-report
+          path: trivy-report.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Log in to GHCR
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push image
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:sha-${{ steps.meta.outputs.SHORT_SHA }}
+            ${{ env.IMAGE }}:main
+          build-args: |
+            VERSION=${{ steps.meta.outputs.VERSION }}
+            GIT_SHA=${{ steps.meta.outputs.SHORT_SHA }}
+            BUILD_TIME=${{ steps.meta.outputs.BUILD_TIME }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: false
+      - name: Write job summary
+        if: always()
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          SHORT_SHA: ${{ steps.meta.outputs.SHORT_SHA }}
+          VERSION: ${{ steps.meta.outputs.VERSION }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ] && [ "$REF" = "refs/heads/main" ] && [ "${{ job.status }}" = "success" ]; then
+            PUSHED="yes"
+          else
+            PUSHED="no (built and scanned, not pushed)"
+          fi
+          {
+            echo "## Container image"
+            echo "- Image: $IMAGE:sha-$SHORT_SHA"
+            echo "- SHA: $SHORT_SHA"
+            echo "- Version: $VERSION"
+            echo "- Pushed: $PUSHED"
+          } >> "$GITHUB_STEP_SUMMARY"

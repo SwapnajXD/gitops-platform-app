@@ -7,6 +7,10 @@ A small Fastify sample application for demonstrating Kubernetes GitOps deploymen
 Use Node.js 22 and run `npm ci`, then `npm start`. The app listens on port 3000 by default.
 Node 22 is expected (see `.nvmrc`).
 
+## CI
+
+The GitHub Actions workflow runs lint and coverage tests, builds the container image, and applies a Trivy vulnerability gate. It pushes to GHCR only for pushes to `main`. The image is `ghcr.io/swapnajxd/gitops-platform-app`, tagged `sha-<7 chars>` for an immutable commit reference and `main` for the latest successful main build; it never uses `latest`. Dependabot updates dependencies weekly, and a weekly Trivy rescan checks the published `main` image.
+
 ## Environment variables
 
 | Variable | Default | Purpose |
