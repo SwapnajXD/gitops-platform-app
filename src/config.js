@@ -14,7 +14,7 @@ export function loadConfig(env = process.env) {
     gitSha: env.GIT_SHA ?? 'unknown',
     buildTime: env.BUILD_TIME ?? 'unknown',
     environment: env.APP_ENV ?? 'local',
-    greeting: env.GREETING ?? 'Hello from GitOps Deploy Platform',
+    greeting: env.GREETING ?? 'Hello from GitOps Deploy Platform test 1',
     logLevel: env.LOG_LEVEL ?? 'info',
     enableAdmin: env.ENABLE_ADMIN === 'true',
     failOnStart: env.FAIL_ON_START === 'true',
