@@ -11,6 +11,15 @@ Node 22 is expected (see `.nvmrc`).
 
 The GitHub Actions workflow runs lint and coverage tests, builds the container image, and applies a Trivy vulnerability gate. It pushes to GHCR only for pushes to `main`. The image is `ghcr.io/swapnajxd/gitops-platform-app`, tagged `sha-<7 chars>` for an immutable commit reference and `main` for the latest successful main build; it never uses `latest`. Dependabot updates dependencies weekly, and a weekly Trivy rescan checks the published `main` image.
 
+Successful main branch image builds automatically promote the image tag to
+`envs/dev/values.yaml` in the private config repository. The workflow pushes
+that development update directly to `main`. It also creates and pushes a
+`promote/prod-<tag>` branch with the production value change and adds a compare
+link to the run summary; production promotion happens through a pull request
+from that branch. Configure the `CONFIG_REPO_DEPLOY_KEY` Actions secret with a
+read/write SSH deploy key for `SwapnajXD/gitops-platform-config` so the workflow
+can update development and push the production promotion branch.
+
 ## Environment variables
 
 | Variable | Default | Purpose |

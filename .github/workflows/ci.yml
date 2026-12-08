@@ -141,3 +141,120 @@ jobs:
             echo "- Version: $VERSION"
             echo "- Pushed: $PUSHED"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  promote:
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency:
+      group: promote
+      cancel-in-progress: false
+    steps:
+      - name: Check out config repository
+        uses: actions/checkout@v5
+        with:
+          repository: SwapnajXD/gitops-platform-config
+          ref: main
+          ssh-key: ${{ secrets.CONFIG_REPO_DEPLOY_KEY }}
+          path: config-repo
+          persist-credentials: true
+
+      - name: Promote image to development
+        working-directory: config-repo
+        env:
+          IMAGE_TAG: ${{ needs.image.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_TAG" =~ ^sha-[0-9a-f]{7}$ ]] || { echo "Invalid image tag: $IMAGE_TAG" >&2; exit 1; }
+          python3 - envs/dev/values.yaml "$IMAGE_TAG" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          path = Path(sys.argv[1])
+          tag = sys.argv[2]
+          lines = path.read_text().splitlines(keepends=True)
+          in_image = False
+          matches = []
+          for index, line in enumerate(lines):
+              if re.match(r'^image:\s*(?:#.*)?(?:\r?\n)?$', line):
+                  in_image = True
+                  continue
+              if in_image and line.strip() and not line[0].isspace() and not line.lstrip().startswith('#'):
+                  in_image = False
+              if in_image and re.match(r'^[ \t]+tag\s*:', line):
+                  matches.append(index)
+          if len(matches) != 1:
+              raise SystemExit(f'Expected exactly one tag under image: in {path}, found {len(matches)}')
+          index = matches[0]
+          match = re.match(r'^(\s+tag\s*:\s*)([^#\r\n]*?)(\s*(?:#.*)?)(\r?\n?)$', lines[index])
+          if not match:
+              raise SystemExit(f'Could not parse image tag line in {path}')
+          if match.group(2).strip().strip("\\\"'") != tag:
+              lines[index] = f'{match.group(1)}{tag}{match.group(3)}{match.group(4)}'
+              path.write_text(''.join(lines))
+          PY
+          git config user.name "gitops-ci"
+          git config user.email "gitops-ci@users.noreply.github.com"
+          if git diff --quiet -- envs/dev/values.yaml; then
+            echo "Development already points to $IMAGE_TAG; no commit needed."
+          else
+            git add envs/dev/values.yaml
+            git commit -m "deploy: dev to $IMAGE_TAG"
+            git push origin main
+          fi
+
+      - name: Create production promotion branch
+        working-directory: config-repo
+        env:
+          IMAGE_TAG: ${{ needs.image.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_TAG" =~ ^sha-[0-9a-f]{7}$ ]] || { echo "Invalid image tag: $IMAGE_TAG" >&2; exit 1; }
+          BRANCH="promote/prod-$IMAGE_TAG"
+          git fetch origin main
+          git switch --force-create "$BRANCH" origin/main
+          python3 - envs/prod/values.yaml "$IMAGE_TAG" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          path = Path(sys.argv[1])
+          tag = sys.argv[2]
+          lines = path.read_text().splitlines(keepends=True)
+          in_image = False
+          matches = []
+          for index, line in enumerate(lines):
+              if re.match(r'^image:\s*(?:#.*)?(?:\r?\n)?$', line):
+                  in_image = True
+                  continue
+              if in_image and line.strip() and not line[0].isspace() and not line.lstrip().startswith('#'):
+                  in_image = False
+              if in_image and re.match(r'^[ \t]+tag\s*:', line):
+                  matches.append(index)
+          if len(matches) != 1:
+              raise SystemExit(f'Expected exactly one tag under image: in {path}, found {len(matches)}')
+          index = matches[0]
+          match = re.match(r'^(\s+tag\s*:\s*)([^#\r\n]*?)(\s*(?:#.*)?)(\r?\n?)$', lines[index])
+          if not match:
+              raise SystemExit(f'Could not parse image tag line in {path}')
+          if match.group(2).strip().strip("\\\"'") != tag:
+              lines[index] = f'{match.group(1)}{tag}{match.group(3)}{match.group(4)}'
+              path.write_text(''.join(lines))
+          PY
+          git config user.name "gitops-ci"
+          git config user.email "gitops-ci@users.noreply.github.com"
+          if ! git diff --quiet -- envs/prod/values.yaml; then
+            git add envs/prod/values.yaml
+            git commit -m "deploy: prod to $IMAGE_TAG"
+          fi
+          REMOTE_BRANCH_SHA="$(git ls-remote --heads origin "refs/heads/$BRANCH" | awk 'NR == 1 { print $1 }')"
+          if [ -n "$REMOTE_BRANCH_SHA" ]; then
+            git push --force-with-lease="refs/heads/$BRANCH:$REMOTE_BRANCH_SHA" origin "$BRANCH"
+          else
+            git push origin "$BRANCH"
+          fi
+          echo "Production promotion branch pushed: $BRANCH"
+          echo "Compare and open a PR: https://github.com/SwapnajXD/gitops-platform-config/compare/main...$BRANCH?expand=1" >> "$GITHUB_STEP_SUMMARY"
