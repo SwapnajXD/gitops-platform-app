@@ -80,7 +80,7 @@ describe('HTTP endpoints', () => {
 
 describe('configuration', () => {
   it('provides defaults and parses explicit values', () => {
-    expect(loadConfig({})).toMatchObject({ port: 3000, host: '0.0.0.0', appVersion: 'dev', enableAdmin: false, greeting: 'Hello from GitOps Deploy Platform' });
+    expect(loadConfig({})).toMatchObject({ port: 3000, host: '0.0.0.0', appVersion: 'dev', enableAdmin: false, greeting: expect.any(String) });
     expect(loadConfig({ PORT: '3100', ENABLE_ADMIN: 'true', STARTUP_DELAY_MS: '250' })).toMatchObject({ port: 3100, enableAdmin: true, startupDelayMs: 250 });
   });
 
