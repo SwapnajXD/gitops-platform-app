@@ -1,13 +1,14 @@
 # syntax=docker/dockerfile:1
 
 # Stage 1: production dependencies only
-FROM node:22.23.5-alpine AS deps
+# Verified Docker Official Image index digest for node:22.23.5-alpine.
+FROM node:22.23.5-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 # Stage 2: runtime image
-FROM node:22.23.5-alpine AS runtime
+FROM node:22.23.5-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS runtime
 
 # npm, npx, corepack and yarn are not needed at runtime. They ship their own
 # dependencies, which scanners flag, so remove them from the final image.
@@ -28,7 +29,9 @@ ENV APP_VERSION=${VERSION} GIT_SHA=${GIT_SHA} BUILD_TIME=${BUILD_TIME}
 
 LABEL org.opencontainers.image.source="https://github.com/SwapnajXD/gitops-platform-app" \
       org.opencontainers.image.title="GitOps Deploy Platform App" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.revision="${GIT_SHA}" \
+      org.opencontainers.image.version="${VERSION}"
 
 EXPOSE 3000
 USER 10001:10001
