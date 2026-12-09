@@ -37,28 +37,29 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: write
     env:
       IMAGE: ghcr.io/swapnajxd/gitops-platform-app
     outputs:
-      image_tag: sha-${{ steps.meta.outputs.SHORT_SHA }}
+      image_tag: ${{ steps.meta.outputs.IMAGE_TAG }}
     steps:
       - uses: actions/checkout@v5
       - name: Compute image metadata
         id: meta
         run: |
           echo "SHORT_SHA=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "IMAGE_TAG=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
           VERSION=$(node -p "require('./package.json').version")
           echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
           echo "BUILD_TIME=$(date -u +%FT%TZ)" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
-      - name: Build local image for scanning
+      - name: Build image once for validation or publication
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64
-          load: true
           push: false
+          outputs: type=docker,dest=/tmp/gitops-platform-image.tar
           tags: ${{ env.IMAGE }}:sha-${{ steps.meta.outputs.SHORT_SHA }}
           build-args: |
             VERSION=${{ steps.meta.outputs.VERSION }}
@@ -67,10 +68,12 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           provenance: false
+      - name: Smoke-test built container
+        run: docker load --input /tmp/gitops-platform-image.tar && ./scripts/container-smoke.sh "${IMAGE}:sha-${{ steps.meta.outputs.SHORT_SHA }}"
       - name: Trivy vulnerability gate
         uses: aquasecurity/trivy-action@v0.36.0
         with:
-          image-ref: ${{ env.IMAGE }}:sha-${{ steps.meta.outputs.SHORT_SHA }}
+          input: /tmp/gitops-platform-image.tar
           scan-type: image
           scanners: vuln
           severity: HIGH,CRITICAL
@@ -81,7 +84,7 @@ jobs:
         if: always()
         uses: aquasecurity/trivy-action@v0.36.0
         with:
-          image-ref: ${{ env.IMAGE }}:sha-${{ steps.meta.outputs.SHORT_SHA }}
+          input: /tmp/gitops-platform-image.tar
           scan-type: image
           scanners: vuln
           severity: HIGH,CRITICAL
@@ -97,53 +100,77 @@ jobs:
           path: trivy-report.json
           if-no-files-found: warn
           retention-days: 7
-      - name: Log in to GHCR
-        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - name: Generate SPDX SBOM for built image
+        uses: anchore/sbom-action@v0.20.6
+        with:
+          image: docker:${{ env.IMAGE }}:sha-${{ steps.meta.outputs.SHORT_SHA }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+      - name: Upload SBOM evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-sbom
+          path: sbom.spdx.json
+          retention-days: 30
+      - name: Upload validated image archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: validated-image
+          path: /tmp/gitops-platform-image.tar
+          retention-days: 1
+
+  publish:
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/swapnajxd/gitops-platform-app
+    outputs:
+      published_digest: ${{ steps.publish.outputs.digest }}
+      image_tag: ${{ needs.image.outputs.image_tag }}
+    steps:
+      - name: Download validated image archive
+        uses: actions/download-artifact@v4
+        with:
+          name: validated-image
+          path: .
+      - name: Load validated image
+        run: docker load --input gitops-platform-image.tar
+      - name: Log in to GHCR after validation
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push image
-        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/amd64
-          push: true
-          tags: |
-            ${{ env.IMAGE }}:sha-${{ steps.meta.outputs.SHORT_SHA }}
-            ${{ env.IMAGE }}:main
-          build-args: |
-            VERSION=${{ steps.meta.outputs.VERSION }}
-            GIT_SHA=${{ steps.meta.outputs.SHORT_SHA }}
-            BUILD_TIME=${{ steps.meta.outputs.BUILD_TIME }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          provenance: false
-      - name: Write job summary
-        if: always()
+      - name: Publish the smoke-tested image without rebuilding
+        id: publish
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-          SHORT_SHA: ${{ steps.meta.outputs.SHORT_SHA }}
-          VERSION: ${{ steps.meta.outputs.VERSION }}
+          IMAGE_TAG: ${{ env.IMAGE }}:${{ needs.image.outputs.image_tag }}
         run: |
-          if [ "$EVENT_NAME" = "push" ] && [ "$REF" = "refs/heads/main" ] && [ "${{ job.status }}" = "success" ]; then
-            PUSHED="yes"
-          else
-            PUSHED="no (built and scanned, not pushed)"
-          fi
+          set -euo pipefail
+          PUSH_OUTPUT="$(docker push "$IMAGE_TAG" 2>&1)"
+          printf '%s\n' "$PUSH_OUTPUT"
+          PUBLISHED_DIGEST="$(printf '%s\n' "$PUSH_OUTPUT" | sed -nE 's/.*digest: (sha256:[0-9a-f]{64}).*/\1/p' | tail -1)"
+          test -n "$PUBLISHED_DIGEST"
+          echo "digest=$PUBLISHED_DIGEST" >> "$GITHUB_OUTPUT"
+          docker tag "$IMAGE_TAG" "$IMAGE:main"
+          docker push "$IMAGE:main"
+      - name: Write publication summary
+        env:
+          PUBLISHED_DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
           {
             echo "## Container image"
-            echo "- Image: $IMAGE:sha-$SHORT_SHA"
-            echo "- SHA: $SHORT_SHA"
-            echo "- Version: $VERSION"
-            echo "- Pushed: $PUSHED"
+            echo "- Image: $IMAGE:${{ needs.image.outputs.image_tag }}"
+            echo "- Published digest: $PUBLISHED_DIGEST"
+            echo "- Also tagged: $IMAGE:main"
           } >> "$GITHUB_STEP_SUMMARY"
 
   promote:
-    needs: image
+    needs: publish
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -164,7 +191,7 @@ jobs:
       - name: Promote image to development
         working-directory: config-repo
         env:
-          IMAGE_TAG: ${{ needs.image.outputs.image_tag }}
+          IMAGE_TAG: ${{ needs.publish.outputs.image_tag }}
         run: |
           set -euo pipefail
           [[ "$IMAGE_TAG" =~ ^sha-[0-9a-f]{7}$ ]] || { echo "Invalid image tag: $IMAGE_TAG" >&2; exit 1; }
@@ -209,7 +236,7 @@ jobs:
       - name: Create production promotion branch
         working-directory: config-repo
         env:
-          IMAGE_TAG: ${{ needs.image.outputs.image_tag }}
+          IMAGE_TAG: ${{ needs.publish.outputs.image_tag }}
         run: |
           set -euo pipefail
           [[ "$IMAGE_TAG" =~ ^sha-[0-9a-f]{7}$ ]] || { echo "Invalid image tag: $IMAGE_TAG" >&2; exit 1; }
