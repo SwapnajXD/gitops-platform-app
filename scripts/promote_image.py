@@ -8,6 +8,15 @@ from pathlib import Path
 
 TAG_RE = re.compile(r"^sha-[0-9a-f]{40}$")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+SOURCE_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def promotion_branch(environment: str, source_sha: str) -> str:
+    if environment not in {"dev", "prod"}:
+        raise ValueError("environment must be dev or prod")
+    if not SOURCE_SHA_RE.fullmatch(source_sha):
+        raise ValueError("source revision must be a full 40-character commit SHA")
+    return f"promote/{environment}-{source_sha}"
 
 
 def promote(path: Path, tag: str, digest: str) -> None:
@@ -41,9 +50,15 @@ def promote(path: Path, tag: str, digest: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
-        raise SystemExit("usage: promote_image.py VALUES_FILE sha-<full-commit> sha256:<digest>")
-    try:
-        promote(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
-    except (OSError, ValueError) as error:
-        raise SystemExit(str(error)) from error
+    if len(sys.argv) == 4 and sys.argv[1] == "--branch":
+        try:
+            print(promotion_branch(sys.argv[2], sys.argv[3]))
+        except ValueError as error:
+            raise SystemExit(str(error)) from error
+    elif len(sys.argv) == 4:
+        try:
+            promote(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
+        except (OSError, ValueError) as error:
+            raise SystemExit(str(error)) from error
+    else:
+        raise SystemExit("usage: promote_image.py VALUES_FILE sha-<full-commit> sha256:<digest> | --branch dev|prod <full-commit-sha>")

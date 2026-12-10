@@ -184,54 +184,58 @@ jobs:
           ssh-key: ${{ secrets.CONFIG_REPO_DEPLOY_KEY }}
           path: config-repo
           persist-credentials: true
-      - name: Skip outdated successful builds and promote digest
+      - name: Create reviewed dev and production promotion pull requests
         working-directory: config-repo
         env:
           SOURCE_SHA: ${{ github.sha }}
           IMAGE_TAG: ${{ needs.publish.outputs.image_tag }}
           IMAGE_DIGEST: ${{ needs.publish.outputs.published_digest }}
+          GH_TOKEN: ${{ secrets.CONFIG_REPO_PR_TOKEN }}
+          CONFIG_REPO: SwapnajXD/gitops-platform-config
         run: |
           set -euo pipefail
           [[ "$IMAGE_TAG" == "sha-$SOURCE_SHA" && "$IMAGE_TAG" =~ ^sha-[0-9a-f]{40}$ ]]
           [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           git fetch origin main
-          CONFIG_HEAD="$(git rev-parse origin/main)"
-          git switch --detach "$CONFIG_HEAD"
           APP_HEAD="$(git ls-remote https://github.com/SwapnajXD/gitops-platform-app.git refs/heads/main | awk 'NR == 1 {print $1}')"
           [[ "$APP_HEAD" =~ ^[0-9a-f]{40}$ ]]
           if [[ "$APP_HEAD" != "$SOURCE_SHA" ]]; then
             echo "Skip stale promotion: source $SOURCE_SHA, current main $APP_HEAD" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          assert_current_source() {
-            APP_HEAD="$(git ls-remote https://github.com/SwapnajXD/gitops-platform-app.git refs/heads/main | awk 'NR == 1 {print $1}')"
-            if [[ "$APP_HEAD" != "$SOURCE_SHA" ]]; then
-              echo "Skip stale promotion before config push: current app main is $APP_HEAD" >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-          }
-          python3 ../scripts/promote_image.py envs/dev/values.yaml "$IMAGE_TAG" "$IMAGE_DIGEST"
           git config user.name "gitops-ci"
           git config user.email "gitops-ci@users.noreply.github.com"
-          if ! git diff --quiet -- envs/dev/values.yaml; then
-            git add envs/dev/values.yaml
-            git commit -m "deploy: dev ${SOURCE_SHA}"
-            assert_current_source
-            git push origin HEAD:main
-          fi
-          git fetch origin main
-          git switch --detach origin/main
-          python3 ../scripts/promote_image.py envs/prod/values.yaml "$IMAGE_TAG" "$IMAGE_DIGEST"
-          BRANCH="promote/prod-$SOURCE_SHA"
-          git switch -c "$BRANCH"
-          if ! git diff --quiet -- envs/prod/values.yaml; then
-            git add envs/prod/values.yaml
-            git commit -m "deploy: prod ${SOURCE_SHA}"
-          fi
-          assert_current_source
-          git push origin "HEAD:refs/heads/$BRANCH"
-          {
-            echo "Production promotion branch: $BRANCH"
-            echo "Review and open a config PR: https://github.com/SwapnajXD/gitops-platform-config/compare/main...$BRANCH?expand=1"
-            echo "Argo CD remains the deployment reconciler."
-          } >> "$GITHUB_STEP_SUMMARY"
+          for ENVIRONMENT in dev prod; do
+            VALUES_FILE="envs/$ENVIRONMENT/values.yaml"
+            BRANCH="$(python3 ../scripts/promote_image.py --branch "$ENVIRONMENT" "$SOURCE_SHA")"
+            EXISTING_PR="$(gh pr list --repo "$CONFIG_REPO" --head "SwapnajXD:$BRANCH" --state open --json url --jq '.[0].url // ""')"
+            if [[ -n "$EXISTING_PR" ]]; then
+              echo "$ENVIRONMENT promotion PR already open: $EXISTING_PR" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+              echo "Branch $BRANCH exists without an open PR; refusing to overwrite it." >&2
+              exit 1
+            fi
+            git fetch origin main
+            git switch --detach origin/main
+            python3 ../scripts/promote_image.py "$VALUES_FILE" "$IMAGE_TAG" "$IMAGE_DIGEST"
+            if git diff --quiet -- "$VALUES_FILE"; then
+              echo "$ENVIRONMENT already references $IMAGE_TAG@$IMAGE_DIGEST" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            git switch -c "$BRANCH"
+            git add "$VALUES_FILE"
+            git commit -m "deploy: $ENVIRONMENT ${SOURCE_SHA}"
+            git push origin "HEAD:refs/heads/$BRANCH"
+            PR_BODY_FILE="$(mktemp)"
+            printf '%s\n\n%s\n' \
+              "Promote $IMAGE_TAG at immutable digest $IMAGE_DIGEST to $ENVIRONMENT." \
+              "This pull request requires human review. CI does not approve or merge it. Argo CD syncs after a reviewed merge." \
+              > "$PR_BODY_FILE"
+            gh pr create --repo "$CONFIG_REPO" --base main --head "$BRANCH" \
+              --title "Promote $ENVIRONMENT to ${SOURCE_SHA:0:12}" \
+              --body-file "$PR_BODY_FILE"
+            rm -f "$PR_BODY_FILE"
+            echo "$ENVIRONMENT promotion PR created from $BRANCH" >> "$GITHUB_STEP_SUMMARY"
+          done

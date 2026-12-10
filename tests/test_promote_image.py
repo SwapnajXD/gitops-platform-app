@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.promote_image import promote
+from scripts.promote_image import promote, promotion_branch
 
 
 TAG = "sha-" + "a" * 40
@@ -10,6 +10,15 @@ DIGEST = "sha256:" + "b" * 64
 
 
 class PromoteImageTests(unittest.TestCase):
+    def test_promotion_branch_uses_environment_and_full_source_sha(self):
+        self.assertEqual(promotion_branch("prod", "a" * 40), f"promote/prod-{'a' * 40}")
+
+    def test_promotion_branch_rejects_invalid_environment_or_short_sha(self):
+        with self.assertRaisesRegex(ValueError, "environment"):
+            promotion_branch("staging", "a" * 40)
+        with self.assertRaisesRegex(ValueError, "full 40-character"):
+            promotion_branch("dev", "a" * 7)
+
     def test_sets_full_tag_and_digest_without_changing_other_values(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "values.yaml"
