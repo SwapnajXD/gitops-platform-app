@@ -20,9 +20,20 @@ afterEach(async () => {
 
 describe('HTTP endpoints', () => {
   it('renders configured version and greeting as HTML', async () => {
-    const response = await appFor({ appVersion: '1.2.3', gitSha: 'abc', greeting: 'Hi!' }).inject('/');
+    const response = await appFor({
+      appVersion: '1.2.3',
+      gitSha: 'abc',
+      buildTime: '2026-12-12T10:00:00Z',
+      environment: 'dev',
+      greeting: 'Hi!',
+    }).inject('/');
     expect(response.statusCode).toBe(200);
     expect(response.headers['content-type']).toContain('text/html');
+    expect(response.body).toContain('<h2 id="release-heading">Release information</h2>');
+    expect(response.body).toContain('<dt>Version</dt><dd>1.2.3</dd>');
+    expect(response.body).toContain('<dt>Git SHA</dt><dd>abc</dd>');
+    expect(response.body).toContain('<dt>Environment</dt><dd>dev</dd>');
+    expect(response.body).toContain('<dt>Build time</dt><dd>2026-12-12T10:00:00Z</dd>');
     expect(response.body).toContain('1.2.3');
     expect(response.body).toContain('abc');
     expect(response.body).toContain('Hi!');
