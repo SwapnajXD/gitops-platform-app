@@ -1,4 +1,14 @@
 node_modules/
 coverage/
-.env
+.env*
+!.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+id_*
+kubeconfig*
+.kube/
+.ssh/
 .DS_Store

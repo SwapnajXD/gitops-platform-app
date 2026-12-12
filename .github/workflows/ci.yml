@@ -18,15 +18,18 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
       - run: npm run lint
       - run: npm run test:coverage
-      - uses: actions/upload-artifact@v4
+      - run: python3 -m unittest tests.test_promote_image
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage
           path: coverage/
@@ -42,36 +45,38 @@ jobs:
     outputs:
       image_tag: ${{ steps.meta.outputs.IMAGE_TAG }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
       - name: Compute image metadata
         id: meta
         run: |
-          echo "SHORT_SHA=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
-          echo "IMAGE_TAG=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "IMAGE_TAG=sha-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
           VERSION=$(node -p "require('./package.json').version")
           echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
           echo "BUILD_TIME=$(date -u +%FT%TZ)" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v3
-      - name: Build image once for validation or publication
-        id: build
-        uses: docker/build-push-action@v6
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      - name: Build once for validation and publication
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
         with:
           context: .
           platforms: linux/amd64
           push: false
           outputs: type=docker,dest=/tmp/gitops-platform-image.tar
-          tags: ${{ env.IMAGE }}:sha-${{ steps.meta.outputs.SHORT_SHA }}
+          tags: ${{ env.IMAGE }}:${{ steps.meta.outputs.IMAGE_TAG }}
           build-args: |
             VERSION=${{ steps.meta.outputs.VERSION }}
-            GIT_SHA=${{ steps.meta.outputs.SHORT_SHA }}
+            GIT_SHA=${{ github.sha }}
             BUILD_TIME=${{ steps.meta.outputs.BUILD_TIME }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           provenance: false
-      - name: Smoke-test built container
-        run: docker load --input /tmp/gitops-platform-image.tar && ./scripts/container-smoke.sh "${IMAGE}:sha-${{ steps.meta.outputs.SHORT_SHA }}"
-      - name: Trivy vulnerability gate
-        uses: aquasecurity/trivy-action@v0.36.0
+      - name: Load and smoke-test built image
+        id: smoke
+        run: docker load --input /tmp/gitops-platform-image.tar && ./scripts/container-smoke.sh "${IMAGE}:${{ steps.meta.outputs.IMAGE_TAG }}"
+      - name: Scan image and enforce vulnerability threshold
+        id: trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           input: /tmp/gitops-platform-image.tar
           scan-type: image
@@ -79,44 +84,37 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: '1'
-          format: table
-      - name: Write Trivy JSON report
-        if: always()
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          input: /tmp/gitops-platform-image.tar
-          scan-type: image
-          scanners: vuln
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: '0'
           format: json
           output: trivy-report.json
-      - name: Upload Trivy report
+      - name: Retain Trivy report, including on scan failure
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: trivy-report
           path: trivy-report.json
           if-no-files-found: warn
           retention-days: 7
-      - name: Generate SPDX SBOM for built image
-        uses: anchore/sbom-action@v0.20.6
+      - name: Generate SPDX SBOM for the same loaded image
+        id: sbom
+        if: always() && steps.smoke.outcome == 'success'
+        uses: anchore/sbom-action@f8bdd1d8ac5e901a77a92f111440fdb1b593736b # v0.20.6
         with:
-          image: docker:${{ env.IMAGE }}:sha-${{ steps.meta.outputs.SHORT_SHA }}
+          image: docker:${{ env.IMAGE }}:${{ steps.meta.outputs.IMAGE_TAG }}
           format: spdx-json
           output-file: sbom.spdx.json
-      - name: Upload SBOM evidence
-        uses: actions/upload-artifact@v4
+          upload-artifact: false
+          upload-release-assets: false
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && steps.sbom.outcome == 'success'
         with:
           name: image-sbom
           path: sbom.spdx.json
           retention-days: 30
-      - name: Upload validated image archive
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: validated-image
           path: /tmp/gitops-platform-image.tar
+          if-no-files-found: error
           retention-days: 1
 
   publish:
@@ -132,20 +130,19 @@ jobs:
       published_digest: ${{ steps.publish.outputs.digest }}
       image_tag: ${{ needs.image.outputs.image_tag }}
     steps:
-      - name: Download validated image archive
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: validated-image
           path: .
       - name: Load validated image
         run: docker load --input gitops-platform-image.tar
-      - name: Log in to GHCR after validation
-        uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      - uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish the smoke-tested image without rebuilding
+      - name: Publish without rebuilding and verify immutable digest
         id: publish
         env:
           IMAGE_TAG: ${{ env.IMAGE }}:${{ needs.image.outputs.image_tag }}
@@ -153,11 +150,15 @@ jobs:
           set -euo pipefail
           PUSH_OUTPUT="$(docker push "$IMAGE_TAG" 2>&1)"
           printf '%s\n' "$PUSH_OUTPUT"
-          PUBLISHED_DIGEST="$(printf '%s\n' "$PUSH_OUTPUT" | sed -nE 's/.*digest: (sha256:[0-9a-f]{64}).*/\1/p' | tail -1)"
-          test -n "$PUBLISHED_DIGEST"
-          echo "digest=$PUBLISHED_DIGEST" >> "$GITHUB_OUTPUT"
+          PUSH_DIGEST="$(printf '%s\n' "$PUSH_OUTPUT" | sed -nE 's/.*digest: (sha256:[0-9a-f]{64}).*/\1/p' | tail -1)"
+          [[ "$PUSH_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          REMOTE_DIGEST="$(docker buildx imagetools inspect "$IMAGE_TAG" | awk '$1 == "Digest:" {print $2; exit}')"
+          [[ "$REMOTE_DIGEST" == "$PUSH_DIGEST" ]]
           docker tag "$IMAGE_TAG" "$IMAGE:main"
           docker push "$IMAGE:main"
+          MAIN_DIGEST="$(docker buildx imagetools inspect "$IMAGE:main" | awk '$1 == "Digest:" {print $2; exit}')"
+          [[ "$MAIN_DIGEST" == "$PUSH_DIGEST" ]]
+          echo "digest=$PUSH_DIGEST" >> "$GITHUB_OUTPUT"
       - name: Write publication summary
         env:
           PUBLISHED_DIGEST: ${{ steps.publish.outputs.digest }}
@@ -165,8 +166,8 @@ jobs:
           {
             echo "## Container image"
             echo "- Image: $IMAGE:${{ needs.image.outputs.image_tag }}"
-            echo "- Published digest: $PUBLISHED_DIGEST"
-            echo "- Also tagged: $IMAGE:main"
+            echo "- Published immutable digest: $PUBLISHED_DIGEST"
+            echo "- Mutable convenience tag verified: $IMAGE:main"
           } >> "$GITHUB_STEP_SUMMARY"
 
   promote:
@@ -176,112 +177,71 @@ jobs:
     permissions:
       contents: read
     concurrency:
-      group: promote
+      group: gitops-config-promotion
       cancel-in-progress: false
     steps:
-      - name: Check out config repository
-        uses: actions/checkout@v5
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           repository: SwapnajXD/gitops-platform-config
           ref: main
           ssh-key: ${{ secrets.CONFIG_REPO_DEPLOY_KEY }}
           path: config-repo
           persist-credentials: true
-
-      - name: Promote image to development
+      - name: Create reviewed dev and production promotion pull requests
         working-directory: config-repo
         env:
+          SOURCE_SHA: ${{ github.sha }}
           IMAGE_TAG: ${{ needs.publish.outputs.image_tag }}
+          IMAGE_DIGEST: ${{ needs.publish.outputs.published_digest }}
+          GH_TOKEN: ${{ secrets.CONFIG_REPO_PR_TOKEN }}
+          CONFIG_REPO: SwapnajXD/gitops-platform-config
         run: |
           set -euo pipefail
-          [[ "$IMAGE_TAG" =~ ^sha-[0-9a-f]{7}$ ]] || { echo "Invalid image tag: $IMAGE_TAG" >&2; exit 1; }
-          python3 - envs/dev/values.yaml "$IMAGE_TAG" <<'PY'
-          import re
-          import sys
-          from pathlib import Path
-
-          path = Path(sys.argv[1])
-          tag = sys.argv[2]
-          lines = path.read_text().splitlines(keepends=True)
-          in_image = False
-          matches = []
-          for index, line in enumerate(lines):
-              if re.match(r'^image:\s*(?:#.*)?(?:\r?\n)?$', line):
-                  in_image = True
-                  continue
-              if in_image and line.strip() and not line[0].isspace() and not line.lstrip().startswith('#'):
-                  in_image = False
-              if in_image and re.match(r'^[ \t]+tag\s*:', line):
-                  matches.append(index)
-          if len(matches) != 1:
-              raise SystemExit(f'Expected exactly one tag under image: in {path}, found {len(matches)}')
-          index = matches[0]
-          match = re.match(r'^(\s+tag\s*:\s*)([^#\r\n]*?)(\s*(?:#.*)?)(\r?\n?)$', lines[index])
-          if not match:
-              raise SystemExit(f'Could not parse image tag line in {path}')
-          if match.group(2).strip().strip("\\\"'") != tag:
-              lines[index] = f'{match.group(1)}{tag}{match.group(3)}{match.group(4)}'
-              path.write_text(''.join(lines))
-          PY
-          git config user.name "gitops-ci"
-          git config user.email "gitops-ci@users.noreply.github.com"
-          if git diff --quiet -- envs/dev/values.yaml; then
-            echo "Development already points to $IMAGE_TAG; no commit needed."
-          else
-            git add envs/dev/values.yaml
-            git commit -m "deploy: dev to $IMAGE_TAG"
-            git push origin main
-          fi
-
-      - name: Create production promotion branch
-        working-directory: config-repo
-        env:
-          IMAGE_TAG: ${{ needs.publish.outputs.image_tag }}
-        run: |
-          set -euo pipefail
-          [[ "$IMAGE_TAG" =~ ^sha-[0-9a-f]{7}$ ]] || { echo "Invalid image tag: $IMAGE_TAG" >&2; exit 1; }
-          BRANCH="promote/prod-$IMAGE_TAG"
+          [[ "$IMAGE_TAG" == "sha-$SOURCE_SHA" && "$IMAGE_TAG" =~ ^sha-[0-9a-f]{40}$ ]]
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           git fetch origin main
-          git switch --force-create "$BRANCH" origin/main
-          python3 - envs/prod/values.yaml "$IMAGE_TAG" <<'PY'
-          import re
-          import sys
-          from pathlib import Path
-
-          path = Path(sys.argv[1])
-          tag = sys.argv[2]
-          lines = path.read_text().splitlines(keepends=True)
-          in_image = False
-          matches = []
-          for index, line in enumerate(lines):
-              if re.match(r'^image:\s*(?:#.*)?(?:\r?\n)?$', line):
-                  in_image = True
-                  continue
-              if in_image and line.strip() and not line[0].isspace() and not line.lstrip().startswith('#'):
-                  in_image = False
-              if in_image and re.match(r'^[ \t]+tag\s*:', line):
-                  matches.append(index)
-          if len(matches) != 1:
-              raise SystemExit(f'Expected exactly one tag under image: in {path}, found {len(matches)}')
-          index = matches[0]
-          match = re.match(r'^(\s+tag\s*:\s*)([^#\r\n]*?)(\s*(?:#.*)?)(\r?\n?)$', lines[index])
-          if not match:
-              raise SystemExit(f'Could not parse image tag line in {path}')
-          if match.group(2).strip().strip("\\\"'") != tag:
-              lines[index] = f'{match.group(1)}{tag}{match.group(3)}{match.group(4)}'
-              path.write_text(''.join(lines))
-          PY
+          APP_HEAD="$(git ls-remote https://github.com/SwapnajXD/gitops-platform-app.git refs/heads/main | awk 'NR == 1 {print $1}')"
+          [[ "$APP_HEAD" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$APP_HEAD" != "$SOURCE_SHA" ]]; then
+            echo "Skip stale promotion: source $SOURCE_SHA, current main $APP_HEAD" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           git config user.name "gitops-ci"
           git config user.email "gitops-ci@users.noreply.github.com"
-          if ! git diff --quiet -- envs/prod/values.yaml; then
-            git add envs/prod/values.yaml
-            git commit -m "deploy: prod to $IMAGE_TAG"
-          fi
-          REMOTE_BRANCH_SHA="$(git ls-remote --heads origin "refs/heads/$BRANCH" | awk 'NR == 1 { print $1 }')"
-          if [ -n "$REMOTE_BRANCH_SHA" ]; then
-            git push --force-with-lease="refs/heads/$BRANCH:$REMOTE_BRANCH_SHA" origin "$BRANCH"
-          else
-            git push origin "$BRANCH"
-          fi
-          echo "Production promotion branch pushed: $BRANCH"
-          echo "Compare and open a PR: https://github.com/SwapnajXD/gitops-platform-config/compare/main...$BRANCH?expand=1" >> "$GITHUB_STEP_SUMMARY"
+          for ENVIRONMENT in dev prod; do
+            VALUES_FILE="envs/$ENVIRONMENT/values.yaml"
+            BRANCH="$(python3 ../scripts/promote_image.py --branch "$ENVIRONMENT" "$SOURCE_SHA")"
+            EXISTING_PR="$(gh pr list --repo "$CONFIG_REPO" --head "SwapnajXD:$BRANCH" --state open --json url --jq '.[0].url // ""')"
+            if [[ -n "$EXISTING_PR" ]]; then
+              echo "$ENVIRONMENT promotion PR already open: $EXISTING_PR" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+              echo "Branch $BRANCH exists without an open PR; refusing to overwrite it." >&2
+              exit 1
+            fi
+            git fetch origin main
+            git switch --detach origin/main
+            python3 ../scripts/promote_image.py "$VALUES_FILE" "$IMAGE_TAG" "$IMAGE_DIGEST"
+            if git diff --quiet -- "$VALUES_FILE"; then
+              echo "$ENVIRONMENT already references $IMAGE_TAG@$IMAGE_DIGEST" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            git switch -c "$BRANCH"
+            git add "$VALUES_FILE"
+            git commit -m "deploy: $ENVIRONMENT ${SOURCE_SHA}"
+            git push origin "HEAD:refs/heads/$BRANCH"
+            PR_BODY_FILE="$(mktemp)"
+            printf '%s\n\n%s\n' \
+              "Promote $IMAGE_TAG at immutable digest $IMAGE_DIGEST to $ENVIRONMENT." \
+              "This pull request requires human review. CI does not approve or merge it. Argo CD syncs after a reviewed merge." \
+              > "$PR_BODY_FILE"
+            gh pr create --repo "$CONFIG_REPO" --base main --head "$BRANCH" \
+              --title "Promote $ENVIRONMENT to ${SOURCE_SHA:0:12}" \
+              --body-file "$PR_BODY_FILE"
+            rm -f "$PR_BODY_FILE"
+            echo "$ENVIRONMENT promotion PR created from $BRANCH" >> "$GITHUB_STEP_SUMMARY"
+          done

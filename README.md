@@ -9,16 +9,19 @@ Node 22 is expected (see `.nvmrc`).
 
 ## CI
 
-The GitHub Actions workflow runs lint and coverage tests, builds the container image, and applies a Trivy vulnerability gate. It pushes to GHCR only for pushes to `main`. The image is `ghcr.io/swapnajxd/gitops-platform-app`, tagged `sha-<7 chars>` for an immutable commit reference and `main` for the latest successful main build; it never uses `latest`. Dependabot updates dependencies weekly, and a weekly Trivy rescan checks the published `main` image.
+The GitHub Actions workflow runs lint and coverage tests, builds the container image, and applies a Trivy vulnerability gate. It pushes to GHCR only for pushes to `main`. The image is `ghcr.io/swapnajxd/gitops-platform-app`, tagged `sha-<full commit SHA>` for traceability and `main` for the latest successful main build; deployment identity uses the verified immutable digest. It never uses `latest`. Dependabot updates dependencies weekly, and a weekly Trivy rescan checks the published `main` image.
 
-Successful main branch image builds automatically promote the image tag to
-`envs/dev/values.yaml` in the private config repository. The workflow pushes
-that development update directly to `main`. It also creates and pushes a
-`promote/prod-<tag>` branch with the production value change and adds a compare
-link to the run summary; production promotion happens through a pull request
-from that branch. Configure the `CONFIG_REPO_DEPLOY_KEY` Actions secret with a
-read/write SSH deploy key for `SwapnajXD/gitops-platform-config` so the workflow
-can update development and push the production promotion branch.
+After successful publication and digest verification, the workflow opens
+separate dev and prod promotion PRs in the config repository. It never writes
+config `main`, approves a PR, or merges one. A current-source check prevents
+outdated builds from creating promotion branches. Configure
+`CONFIG_REPO_DEPLOY_KEY` as a write deploy key limited to the config repository
+for feature-branch pushes, and `CONFIG_REPO_PR_TOKEN` as a fine-grained token
+with only that repository's Pull requests read/write and Metadata read access.
+Protect config `main` against direct pushes and require human review plus the
+`verify-image-promotion` check; grant no automation bypass. Argo CD reconciles
+only after a reviewed merge. Keep the Argo read-only repository key separate;
+CI has no Kubernetes credentials.
 
 ## Environment variables
 

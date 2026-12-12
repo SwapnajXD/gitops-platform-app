@@ -4,3 +4,13 @@ tests
 coverage
 *.md
 !README.md
+.env*
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+id_*
+kubeconfig*
+.kube
+.ssh
