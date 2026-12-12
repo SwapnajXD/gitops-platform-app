@@ -29,7 +29,7 @@ export function buildApp(config) {
   });
 
   app.get('/', async (_request, reply) => reply.type('text/html; charset=utf-8').send(
-    `<!doctype html><html><head><title>GitOps Deploy Platform</title></head><body><h1>GitOps Deploy Platform</h1><p>Version: ${escapeHtml(config.appVersion)}</p><p>Git SHA: ${escapeHtml(config.gitSha)}</p><p>${escapeHtml(config.greeting)}</p></body></html>`,
+    `<!doctype html><html><head><title>GitOps Deploy Platform</title></head><body><h1>GitOps Deploy Platform</h1><section aria-labelledby="release-heading"><h2 id="release-heading">Release information</h2><dl><dt>Version</dt><dd>${escapeHtml(config.appVersion)}</dd><dt>Git SHA</dt><dd>${escapeHtml(config.gitSha)}</dd><dt>Environment</dt><dd>${escapeHtml(config.environment)}</dd><dt>Build time</dt><dd>${escapeHtml(config.buildTime)}</dd></dl></section><p>${escapeHtml(config.greeting)}</p></body></html>`,
   ));
   app.get('/healthz', { logLevel: 'warn' }, async () => ({ status: 'ok' }));
   app.get('/readyz', { logLevel: 'warn' }, async (_request, reply) => {
