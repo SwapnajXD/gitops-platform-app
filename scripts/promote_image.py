@@ -39,10 +39,20 @@ def promote(path: Path, tag: str, digest: str) -> None:
         match = re.match(r"^(\s+)(tag|digest)\s*:\s*([^#\r\n]*?)(\s*(?:#.*)?)(\r?\n?)$", lines[i])
         if match:
             fields.setdefault(match.group(2), []).append((i, match))
-    if len(fields.get("tag", [])) != 1 or len(fields.get("digest", [])) != 1:
-        raise ValueError(f"expected exactly one image.tag and image.digest in {path}")
+    if len(fields.get("tag", [])) != 1 or len(fields.get("digest", [])) > 1:
+        raise ValueError(f"expected exactly one image.tag and at most one image.digest in {path}")
 
     for field, value in (("tag", tag), ("digest", digest)):
+        if field == "digest" and not fields.get(field):
+            tag_index, tag_match = fields["tag"][0]
+            newline = "\r\n" if lines[tag_index].endswith("\r\n") else "\n"
+            if not lines[tag_index].endswith(("\n", "\r")):
+                lines[tag_index] = f"{lines[tag_index]}{newline}"
+            lines.insert(
+                tag_index + 1,
+                f"{tag_match.group(1)}digest: {value}{newline}",
+            )
+            continue
         i, match = fields[field][0]
         if match.group(3).strip().strip("\"'") != value:
             lines[i] = f"{match.group(1)}{field}: {value}{match.group(4)}{match.group(5)}"

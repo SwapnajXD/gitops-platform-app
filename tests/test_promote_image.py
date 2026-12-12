@@ -31,6 +31,35 @@ class PromoteImageTests(unittest.TestCase):
                 f"replicaCount: 2\nimage:\n  repository: example/app\n  tag: {TAG}\n  digest: {DIGEST}\n  pullPolicy: IfNotPresent\n",
             )
 
+    def test_migrates_tag_only_values_by_adding_immutable_digest(self):
+        for environment in ("dev", "prod"):
+            with self.subTest(environment=environment), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "values.yaml"
+                original = (
+                    "replicaCount: 1\n"
+                    "image:\n"
+                    "  # Placeholder; CI will update this tag in a later step.\n"
+                    "  tag: sha-existing\n"
+                    "ingress:\n"
+                    f"  host: {environment}.gitops.lab\n"
+                )
+                path.write_text(original)
+
+                promote(path, TAG, DIGEST)
+
+                self.assertEqual(
+                    path.read_text(),
+                    (
+                        "replicaCount: 1\n"
+                        "image:\n"
+                        "  # Placeholder; CI will update this tag in a later step.\n"
+                        f"  tag: {TAG}\n"
+                        f"  digest: {DIGEST}\n"
+                        "ingress:\n"
+                        f"  host: {environment}.gitops.lab\n"
+                    ),
+                )
+
     def test_rejects_short_tag_without_writing(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "values.yaml"
