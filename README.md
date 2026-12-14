@@ -2,9 +2,9 @@
 
 A small Fastify sample application for demonstrating Kubernetes GitOps deployments and continuous delivery, including controllable readiness and startup behavior. The service exposes release identity and telemetry so a deployment can be checked against reviewed Git desired state.
 
-The [primary project README](https://github.com/SwapnajXD/gitops-platform-config#readme) documents the complete delivery architecture, accepted deployments, observability, rollback evidence and limitations.
+The showcase repository provides the portfolio overview. The [configuration documentation](https://github.com/SwapnajXD/gitops-platform-config#readme) covers deployment setup, policy and acceptance evidence.
 
-This application belongs to an independent, reproducible GitOps project. Its historical Kubernetes acceptance deployment temporarily used the HomeLab Hermes cluster for learning and testing; continued hosting is not part of project completion. Screenshots and acceptance results are historical evidence, not a current service-status report.
+**Deployment status:** the temporary HomeLab Kubernetes deployment was retired on 2026-12-13. Screenshots and acceptance results are historical; subsequent end-to-end redeployment remains untested.
 
 ## Run locally
 
@@ -123,11 +123,9 @@ CI creates separate dev/prod PRs after successful publication. Accept developmen
 
 ## Deployment lifecycle
 
-The application can run locally, as a container, or through the retained Kubernetes manifests on a supplied cluster. The platform lifecycle includes registering GitOps, validating a deployment, retiring it and redeploying later. Keep the release digests and historical evidence when retiring cluster resources; no application rebuild is required merely to reproduce an available accepted image.
-
-Use the config [teardown and redeployment runbook](https://github.com/SwapnajXD/gitops-platform-config/blob/main/docs/teardown-redeployment.md) for ownership inventory, root reconciliation, shared-service boundaries and new verification. The operator verified teardown on 2026-12-13: the project deployment was retired and shared HomeLab services retained. That result is recorded from supplied evidence; the documentation agent did not perform teardown or repeat live checks. For an interview deployment, restore repository/observer access, NodePort protection and monitoring as the runbook describes; the retained Grafana dashboard alone does not supply live telemetry. Historical screenshots/results and all limitations remain preserved.
+Run locally, as a container, or through the config repository on an existing Kubernetes cluster. The [teardown and redeployment runbook](https://github.com/SwapnajXD/gitops-platform-config/blob/main/docs/teardown-redeployment.md) covers repository access, observer credentials, network controls and monitoring restoration. A retained dashboard alone does not provide fresh telemetry.
 
 ## Project documentation
 
-- [Primary architecture, setup and evidence](https://github.com/SwapnajXD/gitops-platform-config#readme)
+- [Deployment configuration, setup and evidence](https://github.com/SwapnajXD/gitops-platform-config#readme)
 - [Infrastructure bootstrap](https://github.com/SwapnajXD/gitops-platform-infra#readme)
